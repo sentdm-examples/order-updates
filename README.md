@@ -43,7 +43,7 @@ A customer who orders online wants to know where the package is. A shop that sen
 | Duplicate texts after a double click or a retry | Every update has an idempotency key built from the order and the status. A retry after a Sent-side failure gets its own suffix. |
 | Customers asking where the package is | Each order has a tracking page at `/track/<token>` that needs no sign in. |
 | Fake or replayed webhooks | Signatures are checked in constant time, requests older than five minutes are refused and each event is processed once. |
-| Texting someone who opted out | The order still advances, the update is recorded as blocked and nothing is sent. |
+| Texting someone who opted out | The order still advances, the update is recorded as blocked and nothing is sent. The opt out belongs to the phone number, so later orders for that number are blocked too. |
 | Waiting for template approval | Each status has its own template with the tracking link and, until it is approved, falls back to Sent's standard order template. |
 
 **Contents:** [Demo](#demo) · [Why a text may not send](#why-a-text-may-not-send) · [How it works](#how-it-works) · [Stack](#stack) · [Quick start](#quick-start) · [Screenshots](#screenshots) · [Channel behaviour](#channel-behaviour) · [Order statuses](#order-statuses) · [Configuration](#configuration) · [API](#api) · [Project layout](#project-layout) · [Deploying](#deploying) · [FAQ](#faq)
@@ -234,7 +234,7 @@ Sandbox responses are sample data, so reading a sandbox message back returns 404
 | Out for delivery | Ready for pickup, delivered |
 | Ready for pickup | Delivered |
 
-Skipping a step is allowed and going backwards is not. Posting the status an order already has changes nothing and sends nothing. An order whose customer opted out still advances, and its update is recorded as blocked.
+Skipping a step is allowed and going backwards is not. Posting the status an order already has changes nothing and sends nothing. An order whose customer opted out still advances, and its update is recorded as blocked. The opt out is stored per phone number in the `opt_outs` table, so it also covers orders placed later for the same number and stays in place if the order it arrived on is deleted. Orders marked as opted out before this table existed are copied into it when the app starts.
 
 | Status | Templates, first approved wins | Variables |
 | --- | --- | --- |
