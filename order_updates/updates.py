@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import secrets
 import time
 import uuid
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
@@ -15,7 +17,7 @@ from .config import Settings
 from .errors import ApiError, Explained, explain_code, explain_exception
 from .kinds import KIND_INFO, KINDS, TRANSITIONS, ChannelMode, Kind
 from .lifecycle import OPT_OUT_CODE, RETRYABLE, refresh, replay_unmatched
-from .models import Message, Order, utcnow
+from .models import Message, Order, RequestKey, utcnow
 from .schemas import NewOrderBody, StatusBody
 from .sentclient import SendRequest, SentGateway, resolve_template
 from .validation import (
@@ -132,8 +134,35 @@ class OrderService:
             refresh(session, self.gateway, order.messages)
         return order
 
-    def create_order(self, session: Session, data: NewOrder) -> Order:
+    def create_order(self, session: Session, data: NewOrder, request_key: str | None = None) -> Order:
+        if request_key is not None:
+            digest = hashlib.sha256(json.dumps(data.__dict__, sort_keys=True, default=str).encode()).hexdigest()
+            cutoff = utcnow() - timedelta(hours=24)
+            session.query(RequestKey).filter(RequestKey.created_at < cutoff).delete(synchronize_session=False)
+            session.commit()
+            existing = session.get(RequestKey, request_key)
+            if existing is not None:
+                session.rollback()
+                if existing.request_hash != digest:
+                    raise ApiError(
+                        422, "This idempotency key was used for different order details.", "idempotency_mismatch"
+                    )
+                return self.load(session, existing.order_id)
         order = self._insert_order(session, data)
+        if request_key is not None:
+            session.add(RequestKey(key=request_key, request_hash=digest, order_id=order.id))
+            try:
+                session.flush()
+            except IntegrityError as exc:
+                session.rollback()
+                existing = session.get(RequestKey, request_key)
+                if existing is None:
+                    raise
+                if existing.request_hash != digest:
+                    raise ApiError(
+                        422, "This idempotency key was used for different order details.", "idempotency_mismatch"
+                    ) from exc
+                return self.load(session, existing.order_id)
         message = self._new_message(order, "confirmed")
         session.add(message)
         session.commit()

@@ -1,13 +1,73 @@
 from __future__ import annotations
 
+import uuid
 from collections.abc import Callable
-from datetime import date, timedelta
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
+from sqlalchemy import update
 
+from order_updates.models import RequestKey
 from tests.conftest import BASE_URL, PHONE, Env
 
 FUTURE = (date.today() + timedelta(days=3)).isoformat()
+
+
+def test_idempotency_key_replays_order(env: Env) -> None:
+    key = str(uuid.uuid4())
+    payload = {"customerName": "Maria Lopez", "phone": PHONE, "summary": "Two pairs of running socks", "carrier": "UPS"}
+    first = env.client.post("/api/admin/orders", json=payload, headers={"Idempotency-Key": key})
+    second = env.client.post("/api/admin/orders", json=payload, headers={"Idempotency-Key": key})
+    assert first.status_code == second.status_code == 201
+    assert first.json() == second.json()
+    assert len(env.gateway.sent) == 1
+
+
+def test_idempotency_key_rejects_different_order(env: Env) -> None:
+    key = str(uuid.uuid4())
+    payload = {"customerName": "Maria Lopez", "phone": PHONE, "summary": "Two pairs of running socks", "carrier": "UPS"}
+    env.client.post("/api/admin/orders", json=payload, headers={"Idempotency-Key": key})
+    response = env.client.post(
+        "/api/admin/orders", json={**payload, "summary": "A cotton shirt"}, headers={"Idempotency-Key": key}
+    )
+    assert response.status_code == 422
+    assert response.json()["code"] == "idempotency_mismatch"
+
+
+def test_expired_idempotency_key_can_be_reused(env: Env) -> None:
+    key = str(uuid.uuid4())
+    payload = {"customerName": "Maria Lopez", "phone": PHONE, "summary": "Two pairs of running socks", "carrier": "UPS"}
+    first = env.client.post("/api/admin/orders", json=payload, headers={"Idempotency-Key": key})
+    with env.state.db.session() as session:
+        session.execute(
+            update(RequestKey).where(RequestKey.key == key).values(created_at=datetime.now(UTC) - timedelta(hours=25))
+        )
+        session.commit()
+    second = env.client.post("/api/admin/orders", json=payload, headers={"Idempotency-Key": key})
+    assert first.status_code == second.status_code == 201
+    assert first.json()["id"] != second.json()["id"]
+
+
+def test_concurrent_idempotent_orders_create_once(env: Env) -> None:
+    key = str(uuid.uuid4())
+    payload = {"customerName": "Maria Lopez", "phone": PHONE, "summary": "Two pairs of running socks", "carrier": "UPS"}
+
+    def submit() -> object:
+        return env.client.post("/api/admin/orders", json=payload, headers={"Idempotency-Key": key})
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(lambda _: submit(), range(2)))
+    assert [response.status_code for response in responses] == [201, 201]
+    assert responses[0].json() == responses[1].json()
+    assert len(env.gateway.sent) == 1
+
+
+def test_malformed_idempotency_key_is_rejected(env: Env) -> None:
+    payload = {"customerName": "Maria Lopez", "phone": PHONE, "summary": "Two pairs of running socks", "carrier": "UPS"}
+    response = env.client.post("/api/admin/orders", json=payload, headers={"Idempotency-Key": "bad"})
+    assert response.status_code == 422
+    assert response.json()["code"] == "invalid_idempotency_key"
 
 
 def messages(order: dict[str, object]) -> list[dict[str, object]]:

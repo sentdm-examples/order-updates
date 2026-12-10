@@ -56,6 +56,15 @@ class Order(Base):
     )
 
 
+class RequestKey(Base):
+    __tablename__ = "request_keys"
+
+    key: Mapped[str] = mapped_column(String(36), primary_key=True)
+    request_hash: Mapped[str] = mapped_column(String(64))
+    order_id: Mapped[str] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"), unique=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow)
+
+
 class Message(Base):
     __tablename__ = "messages"
     __table_args__ = (UniqueConstraint("order_id", "kind", name="uq_message_order_kind"),)
