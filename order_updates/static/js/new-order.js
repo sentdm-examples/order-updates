@@ -13,6 +13,16 @@ const MODES = [
 /** @param {string} id @param {string} label @param {string} type @param {Record<string, unknown>} [extra] */
 const field = (id, label, type, extra = {}) => h('label', { for: id }, label, h('input', { id, name: id, type, ...extra }));
 
+/** Makes a UUID. `crypto.randomUUID` is missing when the page is served over plain HTTP. */
+function newRequestKey() {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return hex.replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-');
+}
+
 /**
  * Renders a template preview as a green bubble with highlighted variables.
  * @param {string} template
@@ -90,6 +100,7 @@ export function initNewOrder(config, onCreated) {
     h('div', { class: 'nav' }, h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => dialog.close() }, 'Cancel'), submit),
   );
   replace(body, form);
+  let idempotencyKey = '';
 
   /** @param {string} id */
   const input = (id) => /** @type {HTMLInputElement} */ (form.querySelector(`#${id}`));
@@ -118,6 +129,7 @@ export function initNewOrder(config, onCreated) {
       const mode = /** @type {HTMLInputElement} */ (form.querySelector('input[name="channelMode"]:checked')).value;
       const order = await api('/api/admin/orders', {
         method: 'POST',
+        headers: { 'Idempotency-Key': idempotencyKey },
         body: {
           customerName: name,
           phone,
@@ -140,6 +152,7 @@ export function initNewOrder(config, onCreated) {
   });
 
   return () => {
+    idempotencyKey = newRequestKey();
     /** @type {HTMLFormElement} */ (form).reset();
     error.hidden = true;
     updatePreview();
