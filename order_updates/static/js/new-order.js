@@ -90,6 +90,7 @@ export function initNewOrder(config, onCreated) {
     h('div', { class: 'nav' }, h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => dialog.close() }, 'Cancel'), submit),
   );
   replace(body, form);
+  let idempotencyKey = '';
 
   /** @param {string} id */
   const input = (id) => /** @type {HTMLInputElement} */ (form.querySelector(`#${id}`));
@@ -118,6 +119,7 @@ export function initNewOrder(config, onCreated) {
       const mode = /** @type {HTMLInputElement} */ (form.querySelector('input[name="channelMode"]:checked')).value;
       const order = await api('/api/admin/orders', {
         method: 'POST',
+        headers: { 'Idempotency-Key': idempotencyKey },
         body: {
           customerName: name,
           phone,
@@ -140,6 +142,7 @@ export function initNewOrder(config, onCreated) {
   });
 
   return () => {
+    idempotencyKey = crypto.randomUUID();
     /** @type {HTMLFormElement} */ (form).reset();
     error.hidden = true;
     updatePreview();
