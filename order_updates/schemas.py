@@ -209,7 +209,7 @@ def order_fields(order: Order) -> dict[str, object]:
         "status": order.status,
         "channel_mode": order.channel_mode,
         "tracking_token": order.tracking_token,
-        "opted_out": order.opted_out,
+        "opted_out": order.is_opted_out,
         "created_at": order.created_at,
         "updated_at": order.updated_at,
         "latest": message_view(messages[-1]) if messages else None,

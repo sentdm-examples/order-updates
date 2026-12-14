@@ -39,7 +39,7 @@ class Order(Base):
     number_seq: Mapped[int] = mapped_column(Integer, unique=True)
     number: Mapped[str] = mapped_column(String(32), unique=True)
     customer_name: Mapped[str] = mapped_column(String(80))
-    phone: Mapped[str] = mapped_column(String(20))
+    phone: Mapped[str] = mapped_column(String(20), index=True)
     summary: Mapped[str] = mapped_column(String(200))
     carrier: Mapped[str] = mapped_column(String(40))
     tracking_number: Mapped[str | None] = mapped_column(String(40), nullable=True)
@@ -54,6 +54,21 @@ class Order(Base):
     messages: Mapped[list[Message]] = relationship(
         back_populates="order", cascade="all, delete-orphan", order_by="Message.created_at"
     )
+    phone_opt_out: Mapped[OptOut | None] = relationship(
+        primaryjoin="foreign(Order.phone) == OptOut.phone", viewonly=True, lazy="selectin"
+    )
+
+    @property
+    def is_opted_out(self) -> bool:
+        return self.opted_out or self.phone_opt_out is not None
+
+
+class OptOut(Base):
+    __tablename__ = "opt_outs"
+
+    phone: Mapped[str] = mapped_column(String(20), primary_key=True)
+    sent_message_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    opted_out_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow)
 
 
 class Message(Base):

@@ -2,9 +2,13 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import date, timedelta
+from pathlib import Path
 
 import pytest
+from sqlalchemy import delete, select
 
+from order_updates.db import Database, backfill_opt_outs
+from order_updates.models import OptOut, Order
 from tests.conftest import BASE_URL, PHONE, Env
 
 FUTURE = (date.today() + timedelta(days=3)).isoformat()
@@ -324,3 +328,92 @@ def test_simultaneous_orders_get_distinct_numbers(env: Env) -> None:
     with ThreadPoolExecutor(max_workers=6) as pool:
         numbers = list(pool.map(make, range(6)))
     assert len(set(numbers)) == 6
+
+
+OTHER_PHONE = "+14155550199"
+
+
+def opt_out_first_order(env: Env) -> dict[str, object]:
+    first = env.order()
+    env.webhook("msg-1", "blocked", reason_code="BUSINESS_004")
+    assert env.get(first["id"])["optedOut"] is True
+    return first
+
+
+def test_an_opt_out_covers_later_orders_for_the_same_phone(env: Env) -> None:
+    opt_out_first_order(env)
+    second = env.order(summary="A wool hat")
+    assert len(env.gateway.sent) == 1
+    assert second["optedOut"] is True
+    assert second["latest"]["status"] == "blocked"  # type: ignore[index]
+    assert second["latest"]["reason"]["code"] == "BUSINESS_004"  # type: ignore[index]
+    retry = env.client.post(f"/api/admin/messages/{second['latest']['id']}/retry")  # type: ignore[index]
+    assert retry.status_code == 400
+    assert retry.json()["code"] == "BUSINESS_004"
+    assert len(env.gateway.sent) == 1
+
+
+def test_an_opt_out_matches_the_phone_however_it_was_typed(env: Env) -> None:
+    opt_out_first_order(env)
+    second = env.order(phone="+1 (415) 555-0132")
+    assert second["latest"]["status"] == "blocked"  # type: ignore[index]
+    assert len(env.gateway.sent) == 1
+
+
+def test_an_opt_out_does_not_affect_other_phones(env: Env) -> None:
+    opt_out_first_order(env)
+    other = env.order(phone=OTHER_PHONE)
+    assert other["optedOut"] is False
+    assert len(env.gateway.sent) == 2
+    assert env.gateway.sent[1].to == OTHER_PHONE
+
+
+def test_an_opt_out_survives_deleting_the_order_it_came_from(env: Env) -> None:
+    first = opt_out_first_order(env)
+    with env.state.db.session() as session:
+        session.execute(delete(Order).where(Order.id == first["id"]))
+        session.commit()
+    second = env.order()
+    assert second["latest"]["status"] == "blocked"  # type: ignore[index]
+    assert len(env.gateway.sent) == 1
+
+
+def test_orders_opted_out_before_the_change_are_backfilled(env: Env) -> None:
+    legacy = env.order()
+    assert len(env.gateway.sent) == 1
+    with env.state.db.session() as session:
+        order = session.get(Order, legacy["id"])
+        assert order is not None
+        order.opted_out = True
+        session.execute(delete(OptOut))
+        session.commit()
+        backfill_opt_outs(session)
+        session.commit()
+    second = env.order()
+    assert second["latest"]["status"] == "blocked"  # type: ignore[index]
+    assert len(env.gateway.sent) == 1
+
+
+def test_the_database_backfills_opt_outs_when_it_starts(tmp_path: Path) -> None:
+    url = f"sqlite:///{tmp_path}/legacy.db"
+    first = Database(url)
+    with first.session() as session:
+        session.add(
+            Order(
+                id="legacy",
+                number_seq=1,
+                number="MSG-1",
+                customer_name="Maria Lopez",
+                phone=PHONE,
+                summary="Socks",
+                carrier="UPS",
+                tracking_token="token",
+                opted_out=True,
+            )
+        )
+        session.commit()
+    first.dispose()
+    again = Database(url)
+    with again.session() as session:
+        assert session.scalar(select(OptOut.phone)) == PHONE
+    again.dispose()

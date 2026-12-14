@@ -15,7 +15,7 @@ from .config import Settings
 from .errors import ApiError, Explained, explain_code, explain_exception
 from .kinds import KIND_INFO, KINDS, TRANSITIONS, ChannelMode, Kind
 from .lifecycle import OPT_OUT_CODE, RETRYABLE, refresh, replay_unmatched
-from .models import Message, Order, utcnow
+from .models import Message, OptOut, Order, utcnow
 from .schemas import NewOrderBody, StatusBody
 from .sentclient import SendRequest, SentGateway, resolve_template
 from .validation import (
@@ -220,7 +220,7 @@ class OrderService:
         if message.status not in RETRYABLE:
             session.rollback()
             raise ApiError(400, "That update was already delivered.", "not_retryable")
-        if order.opted_out:
+        if self._opted_out(session, order):
             session.rollback()
             raise ApiError(400, explain_code(OPT_OUT_CODE).message, OPT_OUT_CODE)
 
@@ -249,8 +249,11 @@ class OrderService:
         message.updated_at = utcnow()
         session.commit()
 
+    def _opted_out(self, session: Session, order: Order) -> bool:
+        return order.opted_out or session.get(OptOut, order.phone) is not None
+
     def _dispatch(self, session: Session, message: Message, order: Order) -> None:
-        if order.opted_out:
+        if self._opted_out(session, order):
             self._fail(session, message, explain_code(OPT_OUT_CODE), "blocked")
             return
 

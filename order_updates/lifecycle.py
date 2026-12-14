@@ -8,8 +8,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
+from .db import record_opt_out
 from .errors import explain_code
 from .models import Message, MessageEvent, WebhookEvent, utcnow
 from .sentclient import DELIVERY_CHANNELS, MessageSnapshot, SentGateway
@@ -116,6 +117,9 @@ def recompute(message: Message, events: Sequence[MessageEvent]) -> None:
     if any(event.reason_code == OPT_OUT_CODE and event.status in BAD_OUTCOMES for event in ordered):
         message.order.opted_out = True
         message.order.updated_at = utcnow()
+        session = object_session(message)
+        if session is not None:
+            record_opt_out(session, message.order.phone, message.sent_message_id)
 
 
 def ingest(session: Session, message: Message, data: EventData) -> bool:
