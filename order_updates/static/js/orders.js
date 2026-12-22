@@ -90,16 +90,53 @@ function renderRow(order, context, index, animate) {
 }
 
 /**
+ * @param {unknown} value
+ * @returns {string}
+ */
+function compact(value) {
+  return String(value ?? '').toLowerCase().replace(/\s+/g, '');
+}
+
+/**
+ * @param {Order} order
+ * @param {string} query
+ * @returns {boolean}
+ */
+export function matchesSearch(order, query) {
+  const needle = compact(query);
+  if (!needle) return true;
+  const fields = [order.number, order.customerName, order.trackingNumber];
+  if (fields.some((value) => compact(value).includes(needle))) return true;
+  if (/[a-z]/.test(needle)) return false;
+  const digits = needle.replace(/\D/g, '');
+  const phone = compact(order.phone).replace(/\D/g, '');
+  return digits.length > 0 && phone.endsWith(digits);
+}
+
+/**
  * @param {HTMLElement} container
  * @param {Order[]} orders
  * @param {string} tab
  * @param {Context} context
  * @param {boolean} animate
+ * @param {string} [query]
  */
-export function renderOrders(container, orders, tab, context, animate) {
+export function renderOrders(container, orders, tab, context, animate, query = '') {
   const active = TABS.find((entry) => entry.id === tab) ?? TABS[0];
-  const shown = orders.filter(active.match);
+  const shown = orders.filter((order) => active.match(order) && matchesSearch(order, query));
   if (shown.length === 0) {
+    if (compact(query)) {
+      replace(
+        container,
+        h(
+          'div',
+          { class: 'empty' },
+          h('strong', { text: 'No orders match' }),
+          h('p', { text: 'Try another order number, customer name, tracking number or phone digits.' }),
+        ),
+      );
+      return;
+    }
     const [title, text] = EMPTY[/** @type {keyof typeof EMPTY} */ (active.id)];
     replace(container, h('div', { class: 'empty' }, h('strong', { text: title }), h('p', { text })));
     return;
@@ -109,12 +146,56 @@ export function renderOrders(container, orders, tab, context, animate) {
 
 /**
  * @param {Order[]} orders
+ * @param {string} [query]
  */
-export function countOrders(orders) {
+export function countOrders(orders, query = '') {
+  const matched = orders.filter((order) => matchesSearch(order, query));
   return {
-    open: orders.filter(TABS[1].match).length,
-    transit: orders.filter(TABS[2].match).length,
-    delivered: orders.filter(TABS[3].match).length,
-    attention: orders.filter(needsAttention).length,
+    open: matched.filter(TABS[1].match).length,
+    transit: matched.filter(TABS[2].match).length,
+    delivered: matched.filter(TABS[3].match).length,
+    attention: matched.filter(needsAttention).length,
+  };
+}
+
+/**
+ * @param {HTMLInputElement} input
+ * @param {(query: string) => void} onQuery
+ */
+export function bindSearch(input, onQuery) {
+  input.addEventListener('input', () => onQuery(input.value));
+  input.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    input.value = '';
+    onQuery('');
+  });
+}
+
+/**
+ * @typedef {{ tab: string, query: string }} ViewState
+ */
+
+/**
+ * @returns {ViewState}
+ */
+export function createViewState() {
+  let tab = 'all';
+  let query = '';
+  return {
+    get tab() {
+      return tab;
+    },
+    /** @param {string} value */
+    set tab(value) {
+      tab = value;
+    },
+    get query() {
+      return query;
+    },
+    /** @param {string} value */
+    set query(value) {
+      query = value;
+    },
   };
 }

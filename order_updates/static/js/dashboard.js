@@ -2,14 +2,14 @@ import { api, errorMessage } from './api.js';
 import { $, h, toast } from './dom.js';
 import { initDetails } from './details.js';
 import { initNewOrder } from './new-order.js';
-import { countOrders, renderOrders, TABS } from './orders.js';
+import { bindSearch, countOrders, createViewState, renderOrders, TABS } from './orders.js';
 import { renderReadiness } from './readiness.js';
 
 const REFRESH_MS = 4000;
 
 /** @type {import('./orders.js').Order[]} */
 let orders = [];
-let tab = 'all';
+const state = createViewState();
 let signature = '';
 let firstRender = true;
 /** @type {Set<string>} */
@@ -21,6 +21,7 @@ let openDetails = null;
 
 const list = $('#orders');
 const tabsNode = $('#tabs');
+const searchInput = /** @type {HTMLInputElement} */ ($('#order-search'));
 
 const context = {
   labels,
@@ -31,27 +32,27 @@ const context = {
 };
 
 function render() {
-  const counts = countOrders(orders);
+  const counts = countOrders(orders, state.query);
   $('#stat-open').textContent = String(counts.open);
   $('#stat-transit').textContent = String(counts.transit);
   $('#stat-delivered').textContent = String(counts.delivered);
   $('#stat-attention').textContent = String(counts.attention);
   $('#stat-attention-card').classList.toggle('hot', counts.attention > 0);
-  renderOrders(list, orders, tab, context, firstRender);
+  renderOrders(list, orders, state.tab, context, firstRender, state.query);
   firstRender = false;
 }
 
 function renderTabs() {
   tabsNode.textContent = '';
   for (const entry of TABS) {
-    const button = h('button', { type: 'button', 'aria-pressed': String(entry.id === tab), class: entry.id === tab ? 'on' : '', text: entry.label, onclick: () => selectTab(entry.id) });
+    const button = h('button', { type: 'button', 'aria-pressed': String(entry.id === state.tab), class: entry.id === state.tab ? 'on' : '', text: entry.label, onclick: () => selectTab(entry.id) });
     tabsNode.append(button);
   }
 }
 
 /** @param {string} id */
 function selectTab(id) {
-  tab = id;
+  state.tab = id;
   renderTabs();
   firstRender = true;
   render();
@@ -130,6 +131,10 @@ async function start() {
 
   const openNew = initNewOrder(config, refresh);
   $('#new-order').addEventListener('click', openNew);
+  bindSearch(searchInput, (value) => {
+    state.query = value;
+    render();
+  });
   openDetails = initDetails(labels, applyOrder);
 
   renderTabs();

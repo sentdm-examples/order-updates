@@ -203,6 +203,9 @@ h2 { font-size: 17px; font-weight: 500; letter-spacing: -0.015em; }
 .chan-list .pill { padding: 3px 11px; }
 .ready-copy { display: grid; gap: 8px; font-size: 14px; }
 .hints { display: grid; gap: 6px; margin: 4px 0 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
+.search-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 20px; }
+.search-row label { color: var(--muted); font: 500 11px/1.4 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; }
+.search-row input { flex: 1 1 260px; max-width: 520px; }
 .tabs { display: flex; flex-wrap: wrap; gap: 2px; padding: 3px; border: 1px solid var(--line); border-radius: 999px; background: #fff; }
 .tabs button { padding: 5px 11px; white-space: nowrap; border-radius: 999px; color: var(--muted); font-size: 13px; font-weight: 500; transition: background 0.2s, color 0.2s; }
 .tabs button:hover { color: var(--fg); }
