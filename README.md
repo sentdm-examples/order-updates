@@ -281,6 +281,9 @@ Each event is claimed by its id before it is applied, and the claim is released 
 | A webhook arrives out of order | The newest event by timestamp wins, and a delivered update never moves back. |
 | A webhook names a message that does not exist | The event is stored and ignored. |
 | The webhook secret is missing | The webhook answers 503. Texts still go out, and the app polls the status. |
+| The app stops after Sent accepts an update but before the result is saved | Every minute a background sweep finds updates left pending for five minutes. Within an hour of the first attempt it sends them again with the same key, so Sent returns the first message and the customer gets one text. After that, or if the second attempt is also lost, the update is marked as an error with `outcome_unknown` so staff can check Sent before they retry. |
+| A webhook never arrives for an update | The sweep reads the status from Sent for updates with no change in ten minutes, also in webhook mode. Checks get further apart as the update gets older, up to one every six hours. |
+| Sent never reports a final result | After three days with no change the app stops checking and flags the update with `no_receipt`. The status stays as it is, and a later webhook still updates it. |
 | The signature is wrong or the timestamp is more than five minutes old | The request is refused. |
 | Processing a webhook fails | The event is released and the app answers 500, so Sent delivers it again. |
 | A template is not approved | The next template in the list is used, and the readiness card says so. |
@@ -376,6 +379,7 @@ order-updates/
 │   ├── updates.py                 Creating orders, sending updates and retries
 │   ├── kinds.py                   The update for each status and its template
 │   ├── lifecycle.py               Message events, attempts and status polling
+│   ├── reconcile.py               The background sweep for updates that are stuck in flight
 │   ├── webhooks.py                Signature check and event handling
 │   ├── state.py                   Shared app state and database sessions
 │   ├── sentclient.py              The only code that calls the Sent SDK

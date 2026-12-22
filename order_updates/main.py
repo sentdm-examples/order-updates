@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import sys
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from http import HTTPStatus
 from pathlib import Path
 
@@ -13,7 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import api, webhooks
+from . import api, reconcile, webhooks
 from .auth import AdminAuth
 from .config import Settings
 from .db import Database
@@ -59,7 +60,11 @@ def create_app(settings: Settings | None = None, sent_client: SentGateway | None
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         for warning in settings.startup_warnings():
             print(f"Warning: {warning}", file=sys.stderr, flush=True)
+        sweeper = asyncio.create_task(reconcile.run_forever(db, state.service))
         yield
+        sweeper.cancel()
+        with suppress(asyncio.CancelledError):
+            await sweeper
         db.dispose()
 
     app = FastAPI(title="Order updates", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)

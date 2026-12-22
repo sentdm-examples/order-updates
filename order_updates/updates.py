@@ -240,6 +240,13 @@ class OrderService:
         self._dispatch(session, message, order)
         return self.load(session, order.id)
 
+    def resend_stuck(self, session: Session, message: Message) -> None:
+        # retry_count is left alone, so the request carries the same idempotency key as the lost
+        # attempt and Sent answers with that message instead of sending a second text.
+        order = self.load(session, message.order_id)
+        session.commit()
+        self._dispatch(session, message, order)
+
     def _fail(self, session: Session, message: Message, explained: Explained, status: str = "error") -> None:
         message.status = status
         message.status_at = utcnow()

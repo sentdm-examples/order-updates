@@ -39,6 +39,10 @@ FINAL = frozenset({"delivered", "read", "failed", "blocked", "filtered", "cancel
 OPT_OUT_CODE = "BUSINESS_004"
 POLL_SECONDS = 4
 POLL_SCHEDULED_SECONDS = 60
+POLL_BACKOFF_STEP = timedelta(minutes=15)
+POLL_BACKOFF_MAX_STEPS = 16
+MAX_POLL_INTERVAL = timedelta(hours=6)
+MAX_POLL_AGE = timedelta(days=3)
 POLL_WORKERS = 8
 POLL_LIMIT = 24
 PRE_ROUTE_CHANNELS = frozenset({"sent", "auto"})
@@ -226,15 +230,30 @@ def snapshot_events(snapshot: MessageSnapshot, now: datetime) -> list[EventData]
     ]
 
 
+def poll_age(message: Message, now: datetime) -> timedelta:
+    return max(now - (message.status_at or message.created_at), timedelta(0))
+
+
+def poll_interval(message: Message, now: datetime) -> timedelta:
+    # The age comes from status_at, which only moves on a transition, so the interval keeps growing
+    # while a message sits in one status. last_polled_at moves on every poll and cannot carry it.
+    base = timedelta(seconds=POLL_SCHEDULED_SECONDS if message.status == "scheduled" else POLL_SECONDS)
+    steps = min(int(poll_age(message, now) / POLL_BACKOFF_STEP), POLL_BACKOFF_MAX_STEPS)
+    return min(base * (1 << steps), MAX_POLL_INTERVAL)
+
+
+def past_max_poll_age(message: Message, now: datetime) -> bool:
+    return message.status != "scheduled" and poll_age(message, now) >= MAX_POLL_AGE
+
+
 def due_for_poll(message: Message, now: datetime) -> bool:
-    if not message.sent_message_id or message.status in FINAL:
+    if not message.sent_message_id or message.status in FINAL or past_max_poll_age(message, now):
         return False
-    wait = POLL_SCHEDULED_SECONDS if message.status == "scheduled" else POLL_SECONDS
-    return message.last_polled_at is None or now - message.last_polled_at >= timedelta(seconds=wait)
+    return message.last_polled_at is None or now - message.last_polled_at >= poll_interval(message, now)
 
 
-def refresh(session: Session, gateway: SentGateway, messages: Iterable[Message]) -> None:
-    now = utcnow()
+def refresh(session: Session, gateway: SentGateway, messages: Iterable[Message], now: datetime | None = None) -> None:
+    now = now or utcnow()
     due = [message for message in messages if due_for_poll(message, now)][:POLL_LIMIT]
     if not due:
         return
