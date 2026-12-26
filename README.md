@@ -343,10 +343,19 @@ These endpoints belong to the dashboard. Everything except the three sign-in end
 | `GET` | `/api/admin/session` | Says whether sign-in is required and whether the caller is signed in. |
 | `GET` | `/api/admin/readiness` | Channels found on the account, whether fallback is possible and whether US sending is ready. |
 | `GET` | `/api/admin/orders` | All orders with their updates and attempts. |
-| `POST` | `/api/admin/orders` | Creates an order and sends the confirmation. |
+| `POST` | `/api/admin/orders` | Creates an order and sends the confirmation. Takes an optional `Idempotency-Key` header, described below. |
 | `GET` | `/api/admin/orders/:id` | One order with its route log. |
 | `POST` | `/api/admin/orders/:id/status` | Moves an order to a later status and sends its update. |
 | `POST` | `/api/admin/messages/:id/retry` | Retries an update that failed. |
+
+`Idempotency-Key` on `POST /api/admin/orders` is a UUID that makes a repeated request safe. For 24 hours, the same key with the same order details returns the original order with a 201 and sends no second text. After that the key expires and can create a new order.
+
+| Status | Code | Reason |
+| --- | --- | --- |
+| 422 | `invalid_idempotency_key` | The key is not a UUID. |
+| 422 | `idempotency_mismatch` | The key was already used with different order details. |
+
+A repeat returns the order as it is at that moment. If the first request is still sending, the confirmation shows `pending` and changes to `queued` once Sent accepts it. Compare the order `id` to match the two responses.
 
 ```bash
 curl -c cookies.txt -X POST http://localhost:8000/api/admin/login \

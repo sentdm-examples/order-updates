@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from typing import Annotated
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, Header, Request, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
@@ -103,11 +104,23 @@ def list_orders(state: State, session: DbSession) -> list[OrderView]:
 
 
 @admin.post("/orders", status_code=201)
-def create_order(body: NewOrderBody, request: Request, state: State, session: DbSession) -> OrderDetailView:
+def create_order(
+    body: NewOrderBody,
+    request: Request,
+    state: State,
+    session: DbSession,
+    idempotency_key: Annotated[str | None, Header()] = None,
+) -> OrderDetailView:
     data = state.service.parse_new_order(body)
     if not state.order_limiter.allow(client_address(request, state.settings.proxy_hops)):
         raise ApiError(429, "Too many orders from this address. Try again later.", "rate_limited")
-    return order_detail(state.service.create_order(session, data))
+    key: str | None = None
+    if idempotency_key is not None:
+        try:
+            key = str(UUID(idempotency_key))
+        except ValueError as exc:
+            raise ApiError(422, "Idempotency-Key must be a UUID.", "invalid_idempotency_key") from exc
+    return order_detail(state.service.create_order(session, data, key))
 
 
 @admin.get("/orders/{order_id}")
