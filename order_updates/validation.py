@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 from .errors import ApiError
 from .kinds import CHANNEL_MODES, MONTHS, ChannelMode
 
-E164 = re.compile(r"^\+[1-9]\d{6,14}$")
+E164 = re.compile(r"^\+[1-9][0-9]{6,14}$")
 TRACKING = re.compile(r"[A-Za-z0-9][A-Za-z0-9 \-]{2,38}[A-Za-z0-9]")
 ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 NAME_EXTRA = frozenset(" '\u2019-")
